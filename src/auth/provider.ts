@@ -10,7 +10,7 @@ import { createTokenSigner } from './tokens.js';
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const CODE_TTL_MS = 5 * 60 * 1000;
 const ACCESS_TTL_S = 60 * 60;
-const REFRESH_TTL_S = 30 * 24 * 60 * 60;
+const REFRESH_TTL_S = 7 * 24 * 60 * 60; // 7 dias: token vazado vale menos tempo
 
 type Pending = { clientId: string; clientName: string; params: AuthorizationParams; expiresAt: number; challenge?: string };
 type Code = { clientId: string; params: AuthorizationParams; expiresAt: number };
