@@ -11,14 +11,32 @@ const period = {
 };
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
 
-async function run(name: string, fn: () => Promise<unknown>) {
+type Extra = { authInfo?: { clientId?: string } };
+
+// Auditoria: quem (client OAuth), qual tool, quais filtros e quantos registros. Nunca valores bancários.
+function auditArgs(args: Record<string, unknown> | undefined): string {
+  if (!args) return '';
+  const safe = ['de', 'ate', 'conta_id', 'limite', 'quantidade'];
+  return safe.filter((k) => args[k] !== undefined).map((k) => `${k}=${String(args[k]).slice(0, 64)}`).join(' ');
+}
+
+function countRows(data: unknown): number | string {
+  if (Array.isArray(data)) return data.length;
+  if (data && typeof data === 'object') {
+    for (const v of Object.values(data)) if (Array.isArray(v)) return v.length;
+  }
+  return '-';
+}
+
+async function run(name: string, fn: () => Promise<unknown>, extra?: Extra, args?: Record<string, unknown>) {
   const started = Date.now();
+  const who = extra?.authInfo?.clientId ?? 'desconhecido';
   try {
     const data = await fn();
-    log.info(`tool ${name} ok ${Date.now() - started}ms`);
+    log.info(`audit tool=${name} client=${who} ${auditArgs(args)} linhas=${countRows(data)} ok ${Date.now() - started}ms`);
     return { content: [{ type: 'text' as const, text: JSON.stringify(data) }] };
   } catch (err) {
-    log.error(`tool ${name} falhou ${Date.now() - started}ms`, err);
+    log.error(`audit tool=${name} client=${who} ${auditArgs(args)} falhou ${Date.now() - started}ms`, err);
     const message = err instanceof Error ? err.message : 'erro desconhecido';
     return { isError: true, content: [{ type: 'text' as const, text: `Falha ao consultar o Pluggy: ${message}` }] };
   }
@@ -34,7 +52,7 @@ export function createMcpServer(finance: FinanceService): McpServer {
       description: 'Contas bancárias e cartões de crédito conectados, com saldo atual, limite e datas da fatura.',
       annotations: readOnly,
     },
-    () => run('listar_contas', () => finance.listarContas()),
+    (extra) => run('listar_contas', () => finance.listarContas(), extra),
   );
 
   server.registerTool(
@@ -45,7 +63,7 @@ export function createMcpServer(finance: FinanceService): McpServer {
       inputSchema: { ...period, limite: z.number().int().min(1).max(1000).default(200).describe('Máximo de transações retornadas') },
       annotations: readOnly,
     },
-    ({ de, ate, conta_id, limite }) => run('listar_transacoes', () => finance.listarTransacoes({ de, ate, contaId: conta_id }, limite)),
+    (args, extra) => run('listar_transacoes', () => finance.listarTransacoes({ de: args.de, ate: args.ate, contaId: args.conta_id }, args.limite), extra, args),
   );
 
   server.registerTool(
@@ -56,7 +74,7 @@ export function createMcpServer(finance: FinanceService): McpServer {
       inputSchema: period,
       annotations: readOnly,
     },
-    ({ de, ate, conta_id }) => run('resumo_por_categoria', () => finance.resumoPorCategoria({ de, ate, contaId: conta_id })),
+    (args, extra) => run('resumo_por_categoria', () => finance.resumoPorCategoria({ de: args.de, ate: args.ate, contaId: args.conta_id }), extra, args),
   );
 
   server.registerTool(
@@ -70,7 +88,7 @@ export function createMcpServer(finance: FinanceService): McpServer {
       },
       annotations: readOnly,
     },
-    ({ conta_id, quantidade }) => run('listar_faturas_cartao', () => finance.listarFaturasCartao(conta_id, quantidade)),
+    (args, extra) => run('listar_faturas_cartao', () => finance.listarFaturasCartao(args.conta_id, args.quantidade), extra, args),
   );
 
   server.registerTool(
@@ -80,7 +98,7 @@ export function createMcpServer(finance: FinanceService): McpServer {
       description: 'Posição atual dos investimentos (saldo, valor aplicado, rendimento, taxa e vencimento), quando o banco disponibiliza.',
       annotations: readOnly,
     },
-    () => run('listar_investimentos', () => finance.listarInvestimentos()),
+    (extra) => run('listar_investimentos', () => finance.listarInvestimentos(), extra),
   );
 
   return server;
